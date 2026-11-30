@@ -24,11 +24,12 @@ button { color: inherit; }
 .brand { display: inline-flex; gap: 9px; align-items: center; color: var(--ink); text-decoration: none; font-size: 19px; font-weight: 700; letter-spacing: -.8px; width: fit-content; }
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; color: white; background: #8188ef; }
 .brand-light { font-weight: 400; color: #83848b; }
-.topbar-center { display: flex; justify-content: center; }
+.topbar-center { display: flex; justify-content: center; min-width: 0; }
 .mode-switch { display: flex; padding: 4px; background: #f4f4f2; border-radius: 10px; gap: 3px; }
 .mode-tab { border: 0; background: transparent; padding: 8px 14px; border-radius: 7px; color: #777980; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; transition: .18s ease; }
 .mode-tab.active { background: white; color: #3b3d45; box-shadow: 0 1px 5px #292b3114; font-weight: 600; }
-.topbar-actions { display: flex; justify-content: flex-end; align-items: center; gap: 17px; }
+.topbar-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; white-space: nowrap; }
+@media (max-width: 1500px) { .saved-status { display: none; } }
 .saved-status { display: inline-flex; align-items: center; gap: 7px; color: #92939a; font-size: 11px; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: #79c3a0; }
 .primary-button { background: #787fe8; color: #fff; border: 0; border-radius: 8px; padding: 9px 13px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; box-shadow: 0 3px 8px #737ae833; }
@@ -62,7 +63,10 @@ button { color: inherit; }
 .object-row.selected { background: #f0f0ff; color: #6269d6; font-weight: 600; }
 .object-swatch { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: white; }
 .object-name { flex: 1; }
-.object-visible { font-size: 9px; color: #a8c9b8; }
+.object-visible { display: inline-flex; padding: 3px; border-radius: 5px; color: #7fae96; cursor: pointer; }
+.object-visible:hover { background: #0000000d; }
+.object-visible.off { color: #b4b5ba; }
+.duplicate-button { width: 100%; justify-content: center; margin-top: 14px; }
 .empty-note { color: #999aa0; line-height: 1.7; font-size: 10px; }
 .properties { padding-bottom: 19px; }
 .field-label { display: block; font-size: 10px; color: #85868d; margin: 0 0 7px; }

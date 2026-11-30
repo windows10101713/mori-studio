@@ -3,7 +3,8 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Grid, OrbitControls, TransformControls } from '@react-three/drei';
 import { CanvasTexture, DoubleSide, SRGBColorSpace } from 'three';
-import type { Mesh } from 'three';
+import type { Group, Mesh } from 'three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   Box,
@@ -12,6 +13,8 @@ import {
   Copy,
   Download,
   Eraser,
+  Eye,
+  EyeOff,
   Focus,
   FolderOpen,
   Hand,
@@ -45,6 +48,7 @@ type ModelItem = {
   rotation: [number, number, number];
   scale: [number, number, number];
   text?: string;
+  hidden?: boolean;
 };
 type StudioProject = { version: 1; items: ModelItem[]; drawing: string | null };
 type Point = { x: number; y: number };
@@ -201,6 +205,7 @@ function ModelMesh({
     </mesh>
   );
 
+  if (item.hidden) return null;
   if (!selected) return mesh;
   return (
     <>
@@ -444,6 +449,7 @@ export default function App() {
   const [drawingLoadRevision, setDrawingLoadRevision] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const projectFileRef = useRef<HTMLInputElement>(null);
+  const modelGroupRef = useRef<Group>(null);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const itemsRef = useRef(items);
   const undoStack = useRef<ModelItem[][]>([]);
@@ -637,6 +643,35 @@ export default function App() {
     link.click();
   };
 
+  const exportGlb = () => {
+    // 선택 기즈모가 결과물에 섞이지 않도록 선택 해제 후 다음 프레임에 내보냅니다.
+    setSelectedId(null);
+    window.setTimeout(() => {
+      const group = modelGroupRef.current;
+      if (!group || group.children.length === 0) {
+        window.alert('내보낼 오브젝트가 없습니다.');
+        return;
+      }
+      new GLTFExporter().parse(
+        group,
+        (result) => {
+          const blob = new Blob([result as ArrayBuffer], { type: 'model/gltf-binary' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.download = 'mori-scene.glb';
+          link.href = url;
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+        (error) => {
+          console.error('glTF 내보내기 실패', error);
+          window.alert('glTF 내보내기에 실패했습니다.');
+        },
+        { binary: true },
+      );
+    }, 120);
+  };
+
   const saveProject = () => {
     const project: StudioProject = { version: 1, items, drawing: drawingData };
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
@@ -694,6 +729,7 @@ export default function App() {
           <input ref={projectFileRef} className="hidden-file-input" type="file" accept=".mori,.json,application/json" onChange={loadProject} aria-label="Mori 프로젝트 불러오기" />
           <button className="secondary-button" onClick={() => projectFileRef.current?.click()}><FolderOpen size={15} /> 불러오기</button>
           <button className="primary-button" onClick={saveProject}><Save size={15} /> 프로젝트 저장</button>
+          {mode === 'model' && <button className="secondary-button" onClick={exportGlb}><Download size={15} /> glTF 내보내기</button>}
           {mode === 'draw' && <button className="secondary-button" onClick={downloadDrawing}><Download size={15} /> PNG 저장</button>}
         </div>
       </header>
@@ -727,7 +763,18 @@ export default function App() {
                     <button className={selectedId === item.id ? 'object-row selected' : 'object-row'} key={item.id} onClick={() => { setSelectedId(item.id); focusOn(item.position, 6.5); }}>
                       <span className="object-swatch" style={{ backgroundColor: item.color }}><Box size={14} /></span>
                       <span className="object-name">{item.name}</span>
-                      <span className="object-visible">●</span>
+                      <span
+                        className={item.hidden ? 'object-visible off' : 'object-visible'}
+                        role="button"
+                        aria-label={item.hidden ? '레이어 보이기' : '레이어 숨기기'}
+                        title={item.hidden ? '보이기' : '숨기기'}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          updateItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, hidden: !entry.hidden } : entry));
+                        }}
+                      >
+                        {item.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </span>
                     </button>
                   ))}
                   {items.length === 0 && <p className="empty-note">도형을 추가해 작업을 시작해 보세요.</p>}
@@ -779,7 +826,9 @@ export default function App() {
                   <ambientLight intensity={1.4} />
                   <directionalLight position={[5, 8, 5]} intensity={2} castShadow />
                   <Grid args={[20, 20]} cellSize={0.5} cellThickness={0.5} cellColor="#d8d8d4" sectionSize={2} sectionThickness={1} sectionColor="#c3c4c0" fadeDistance={25} infiniteGrid />
-                  {items.map((item) => <ModelMesh key={item.id} item={item} selected={selectedId === item.id} transformMode={transformMode} snap={snap} onSelect={() => { setSelectedId(item.id); focusOn(item.position, 6.5); }} onTransformEnd={updateSelected} />)}
+                  <group ref={modelGroupRef}>
+                    {items.map((item) => <ModelMesh key={item.id} item={item} selected={selectedId === item.id} transformMode={transformMode} snap={snap} onSelect={() => { setSelectedId(item.id); focusOn(item.position, 6.5); }} onTransformEnd={updateSelected} />)}
+                  </group>
                       <OrbitControls ref={controlsRef} makeDefault target={[0, 0.6, 0]} minDistance={2.5} maxDistance={24} maxPolarAngle={Math.PI / 2 - 0.04} enableDamping />
                 </Canvas>
                 <div className="viewport-label"><span className="view-dot" /> 원근 뷰 <span className="viewport-separator">·</span> {items.length}개 오브젝트</div>
