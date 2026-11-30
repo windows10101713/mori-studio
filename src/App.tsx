@@ -9,6 +9,7 @@ import {
   Box,
   Brush,
   Circle,
+  Copy,
   Download,
   Eraser,
   Focus,
@@ -17,8 +18,10 @@ import {
   Home,
   LayoutGrid,
   Layers3,
+  Magnet,
   Minus,
   MousePointer2,
+  PaintBucket,
   Plus,
   Redo2,
   RotateCcw,
@@ -32,7 +35,7 @@ import {
 
 type Mode = 'model' | 'draw';
 type Shape = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'pyramid' | 'torus' | 'knot' | 'octahedron' | 'text';
-type Tool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'text';
+type Tool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'ellipse' | 'fill' | 'text';
 type ModelItem = {
   id: string;
   name: string;
@@ -135,12 +138,14 @@ function ModelMesh({
   item,
   selected,
   transformMode,
+  snap,
   onSelect,
   onTransformEnd,
 }: {
   item: ModelItem;
   selected: boolean;
   transformMode: 'translate' | 'rotate' | 'scale';
+  snap: boolean;
   onSelect: () => void;
   onTransformEnd: (mesh: Mesh) => void;
 }) {
@@ -204,11 +209,39 @@ function ModelMesh({
         <TransformControls
           object={meshObject}
           mode={transformMode}
+          translationSnap={snap ? 0.5 : null}
+          rotationSnap={snap ? Math.PI / 12 : null}
+          scaleSnap={snap ? 0.25 : null}
           onMouseUp={() => onTransformEnd(meshObject)}
         />
       )}
     </>
   );
+}
+
+function floodFill(image: ImageData, startX: number, startY: number, hex: string) {
+  const { width, height, data } = image;
+  if (startX < 0 || startY < 0 || startX >= width || startY >= height) return;
+  const fill = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+  const origin = (startY * width + startX) * 4;
+  const target = [data[origin], data[origin + 1], data[origin + 2]];
+  if (Math.abs(target[0] - fill[0]) < 24 && Math.abs(target[1] - fill[1]) < 24 && Math.abs(target[2] - fill[2]) < 24) return;
+  const matches = (index: number) => Math.abs(data[index] - target[0]) < 24
+    && Math.abs(data[index + 1] - target[1]) < 24
+    && Math.abs(data[index + 2] - target[2]) < 24;
+  const stack = [startX, startY];
+  while (stack.length) {
+    const y = stack.pop() as number;
+    const x = stack.pop() as number;
+    if (x < 0 || y < 0 || x >= width || y >= height) continue;
+    const index = (y * width + x) * 4;
+    if (!matches(index)) continue;
+    data[index] = fill[0];
+    data[index + 1] = fill[1];
+    data[index + 2] = fill[2];
+    data[index + 3] = 255;
+    stack.push(x + 1, y, x - 1, y, x, y + 1, x, y - 1);
+  }
 }
 
 function DrawingCanvas({
@@ -321,6 +354,16 @@ function DrawingCanvas({
       commitCanvas(canvas);
       return;
     }
+    if (tool === 'fill') {
+      const ratio = window.devicePixelRatio || 1;
+      const image = context.getImageData(0, 0, canvas.width, canvas.height);
+      history.current.push(context.getImageData(0, 0, canvas.width, canvas.height));
+      future.current = [];
+      floodFill(image, Math.floor(point.x * ratio), Math.floor(point.y * ratio), color);
+      context.putImageData(image, 0, 0);
+      commitCanvas(canvas);
+      return;
+    }
     drawing.current = true;
     start.current = point;
     snapshot.current = context.getImageData(0, 0, canvas.width, canvas.height);
@@ -340,12 +383,21 @@ function DrawingCanvas({
     const context = canvas.getContext('2d');
     if (!context) return;
     const point = pointFromEvent(event);
-    if (tool === 'line' || tool === 'rectangle') {
+    if (tool === 'line' || tool === 'rectangle' || tool === 'ellipse') {
       if (snapshot.current) context.putImageData(snapshot.current, 0, 0);
       context.beginPath();
       if (tool === 'line') {
         context.moveTo(start.current.x, start.current.y);
         context.lineTo(point.x, point.y);
+        context.stroke();
+      } else if (tool === 'ellipse') {
+        context.ellipse(
+          (start.current.x + point.x) / 2,
+          (start.current.y + point.y) / 2,
+          Math.abs(point.x - start.current.x) / 2,
+          Math.abs(point.y - start.current.y) / 2,
+          0, 0, Math.PI * 2,
+        );
         context.stroke();
       } else {
         context.strokeRect(start.current.x, start.current.y, point.x - start.current.x, point.y - start.current.y);
@@ -383,6 +435,7 @@ export default function App() {
   const [items, setItems] = useState<ModelItem[]>(readSavedItems);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [transformMode, setTransformMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
+  const [snap, setSnap] = useState(false);
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState('#343947');
   const [brushSize, setBrushSize] = useState(6);
@@ -513,6 +566,9 @@ export default function App() {
           if (mode === 'draw') historyActions.current.undo();
           else if (event.shiftKey) redoItems();
           else undoItems();
+        } else if (key === 'd' && mode === 'model') {
+          event.preventDefault();
+          duplicateSelected();
         } else if (key === 'y') {
           event.preventDefault();
           if (mode === 'draw') historyActions.current.redo();
@@ -539,6 +595,20 @@ export default function App() {
     updateItems((current) => [...current, item]);
     setSelectedId(item.id);
     focusOn(item.position, 6.5);
+  };
+
+  const duplicateSelected = () => {
+    const source = itemsRef.current.find((item) => item.id === selectedId);
+    if (!source) return;
+    const copy: ModelItem = {
+      ...source,
+      id: crypto.randomUUID(),
+      name: `${source.name} 복사`,
+      position: [source.position[0] + 1.5, source.position[1], source.position[2] + 1.5],
+    };
+    updateItems((current) => [...current, copy]);
+    setSelectedId(copy.id);
+    focusOn(copy.position, 6.5);
   };
 
   const removeSelected = () => {
@@ -679,6 +749,7 @@ export default function App() {
                     {palette.map((swatch) => <button key={swatch} className={selected.color === swatch ? 'color-swatch chosen' : 'color-swatch'} style={{ backgroundColor: swatch }} aria-label={`색상 ${swatch}`} onClick={() => updateItems((current) => current.map((item) => item.id === selected.id ? { ...item, color: swatch } : item))} />)}
                     <label className="custom-color" title="사용자 지정 색상"><Plus size={14} /><input type="color" value={selected.color} aria-label="사용자 지정 색상 선택" onChange={(event) => updateItems((current) => current.map((item) => item.id === selected.id ? { ...item, color: event.target.value } : item))} /></label>
                   </div>
+                  <button className="secondary-button duplicate-button" onClick={duplicateSelected}><Copy size={14} /> 복제 (Ctrl+D)</button>
                   <button className="delete-button" onClick={removeSelected}><Trash2 size={14} /> 선택한 오브젝트 삭제</button>
                 </section>
               )}
@@ -695,6 +766,7 @@ export default function App() {
                   <button className="tool-button" title="선택한 오브젝트 가운데 보기" aria-label="선택한 오브젝트 가운데 보기" disabled={!selected} onClick={() => selected && focusOn(selected.position, 6.5)}><Focus size={15} /></button>
                   <button className="tool-button" title="전체 장면 보기" aria-label="전체 장면 보기" onClick={() => frameScene()}><Home size={15} /></button>
                   <button className="tool-button" title="오브젝트 겹침 정리" aria-label="오브젝트 겹침 정리" disabled={items.length < 2} onClick={arrangeScene}><LayoutGrid size={15} /></button>
+                  <button className={snap ? 'tool-button active labeled-tool' : 'tool-button labeled-tool'} title="격자에 맞춰 이동·회전·크기 조절" aria-pressed={snap} onClick={() => setSnap((value) => !value)}><Magnet size={14} /><span>스냅</span></button>
                   <span className="toolbar-divider" />
                   <button className="tool-button" title="축소" aria-label="축소" onClick={() => zoomCamera(1.2)}><Minus size={15} /></button>
                   <span className="zoom-label">줌</span>
@@ -707,7 +779,7 @@ export default function App() {
                   <ambientLight intensity={1.4} />
                   <directionalLight position={[5, 8, 5]} intensity={2} castShadow />
                   <Grid args={[20, 20]} cellSize={0.5} cellThickness={0.5} cellColor="#d8d8d4" sectionSize={2} sectionThickness={1} sectionColor="#c3c4c0" fadeDistance={25} infiniteGrid />
-                  {items.map((item) => <ModelMesh key={item.id} item={item} selected={selectedId === item.id} transformMode={transformMode} onSelect={() => { setSelectedId(item.id); focusOn(item.position, 6.5); }} onTransformEnd={updateSelected} />)}
+                  {items.map((item) => <ModelMesh key={item.id} item={item} selected={selectedId === item.id} transformMode={transformMode} snap={snap} onSelect={() => { setSelectedId(item.id); focusOn(item.position, 6.5); }} onTransformEnd={updateSelected} />)}
                       <OrbitControls ref={controlsRef} makeDefault target={[0, 0.6, 0]} minDistance={2.5} maxDistance={24} maxPolarAngle={Math.PI / 2 - 0.04} enableDamping />
                 </Canvas>
                 <div className="viewport-label"><span className="view-dot" /> 원근 뷰 <span className="viewport-separator">·</span> {items.length}개 오브젝트</div>
@@ -734,6 +806,8 @@ export default function App() {
                   <button className={tool === 'eraser' ? 'draw-tool active' : 'draw-tool'} onClick={() => setTool('eraser')}><Eraser size={17} /> 지우개</button>
                   <button className={tool === 'line' ? 'draw-tool active' : 'draw-tool'} onClick={() => setTool('line')}><Minus size={17} /> 직선</button>
                   <button className={tool === 'rectangle' ? 'draw-tool active' : 'draw-tool'} onClick={() => setTool('rectangle')}><Square size={16} /> 사각형</button>
+                  <button className={tool === 'ellipse' ? 'draw-tool active' : 'draw-tool'} onClick={() => setTool('ellipse')}><Circle size={16} /> 원</button>
+                  <button className={tool === 'fill' ? 'draw-tool active' : 'draw-tool'} onClick={() => setTool('fill')}><PaintBucket size={17} /> 채우기</button>
                   <button className={tool === 'text' ? 'draw-tool active' : 'draw-tool'} onClick={() => setTool('text')}><Type size={17} /> 텍스트</button>
                 </div>
               </section>
